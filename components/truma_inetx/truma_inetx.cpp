@@ -555,7 +555,8 @@ namespace esphome
       const uint32_t now = millis();
       static uint32_t last_heap_log = 0;
 
-      if (now - last_heap_log >= 30000)
+      const bool starting = this->link_ == Link::SESSION && !this->session_.running();
+      if (now - last_heap_log >= (starting ? 2000u : 30000u))
       {
         last_heap_log = now;
         log_heap("periodic");
@@ -879,6 +880,7 @@ namespace esphome
         }
         break;
       case ESP_GATTC_SEARCH_CMPL_EVT:
+        log_heap("service discovery complete");
         this->services_ready_ = true;
         this->try_subscribe_();
         break;
@@ -929,6 +931,12 @@ namespace esphome
           static uint32_t notify_count = 0;
           notify_count++;
 
+          if (notify_count <= 200)
+          {
+            log_heap("data notify");
+            ESP_LOGI(TAG, "BLE data notify #%u len=%u", (unsigned)notify_count,
+                     (unsigned)param->notify.value_len);
+          }
           if ((notify_count % 100) == 0)
           {
             log_heap("BLE notification");
@@ -1123,6 +1131,7 @@ namespace esphome
     void TrumaInetX::link_up_()
     {
       this->set_link_(Link::SESSION);
+      log_heap("session start");
       ESP_LOGD(TAG, "Notifications on, starting session");
       this->session_since_ = millis();
       this->soft_restarts_ = 0;
