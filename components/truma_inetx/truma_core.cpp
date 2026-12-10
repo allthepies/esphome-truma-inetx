@@ -287,7 +287,8 @@ namespace truma_inetx_proto
         {
           if (r.len - r.pos < val)
             return false;
-          LOGI("CBOR STRING: depth=%d type=%s length=%llu remaining=%u",
+          if (val >= 128)
+            LOGI("CBOR STRING: depth=%d type=%s length=%llu remaining=%u",
                depth,
                major == 2 ? "BYTES" : "TEXT",
                static_cast<unsigned long long>(val),
@@ -323,7 +324,8 @@ namespace truma_inetx_proto
           const bool overflow = val > std::numeric_limits<size_t>::max() / per;
           const uint64_t item_count = overflow ? 0 : val * per;
 
-          LOGI("CBOR CONTAINER: depth=%d type=%s "
+          if (item_count >= 16)
+            LOGI("CBOR CONTAINER: depth=%d type=%s "
                "indefinite=no declared=%llu items=%llu "
                "remaining=%u",
                depth,
@@ -338,8 +340,21 @@ namespace truma_inetx_proto
             return false;
           }
 
-          if (val > r.len) // existing validation, unchanged for now
+          // Every item needs at least 1 byte, so a container cannot declare more
+          // items than there are bytes LEFT. And refuse the allocation up front if
+          // it cannot fit the node budget: the budget check in decode_item() only
+          // runs after resize() below has already allocated everything.
+          if (val > r.remaining() / per)
+          {
+            LOGW("CBOR: container declares %llu items but only %u bytes remain; frame dropped",
+                 static_cast<unsigned long long>(val), static_cast<unsigned>(r.remaining()));
             return false;
+          }
+          if (item_count > MAX_DECODE_NODES - r.nodes)
+          {
+            r.overflow = true;
+            return false;
+          }
 
           LOGI("CBOR ALLOC: %llu CborValue objects (%llu bytes)",
                static_cast<unsigned long long>(item_count),
@@ -364,8 +379,7 @@ namespace truma_inetx_proto
           for (size_t k = 0; k < per; k++)
           {
             // Log the first few elements and then every 16 elements.
-            if (out.items.size() < 8 ||
-                (out.items.size() % 16) == 0)
+            if ((out.items.size() % 32) == 0)
             {
               LOGI("CBOR GROW: depth=%d type=%s elements=%u "
                    "next_alloc_bytes=%u remaining=%u",
