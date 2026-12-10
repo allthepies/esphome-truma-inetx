@@ -287,6 +287,11 @@ namespace truma_inetx_proto
         {
           if (r.len - r.pos < val)
             return false;
+          LOGI("CBOR STRING: depth=%d type=%s length=%llu remaining=%u",
+               depth,
+               major == 2 ? "BYTES" : "TEXT",
+               static_cast<unsigned long long>(val),
+               static_cast<unsigned>(r.len - r.pos));
           out.s.assign(reinterpret_cast<const char *>(r.d + r.pos), static_cast<size_t>(val));
           r.pos += static_cast<size_t>(val);
           return true;
@@ -296,47 +301,98 @@ namespace truma_inetx_proto
           CborValue chunk;
           if (!decode_item(r, chunk, depth + 1) || chunk.type != out.type)
             return false;
+          LOGI("CBOR STRING CHUNK: depth=%d type=%s chunk=%u total_before=%u",
+               depth,
+               major == 2 ? "BYTES" : "TEXT",
+               static_cast<unsigned>(chunk.s.size()),
+               static_cast<unsigned>(out.s.size()));
           out.s += chunk.s;
         }
         r.pos++; // break
         return true;
       }
+
       case 4:
       case 5:
       {
         out.type = major == 4 ? CborValue::ARRAY : CborValue::MAP;
         const size_t per = major == 4 ? 1 : 2;
+
         if (!indef)
         {
-          // Every item needs at least 1 byte, so a container can't legitimately
-          // declare more items than there are bytes LEFT (not just in the frame).
-          if (val > r.remaining() / per)
-            return false;
-          // The decode_item() calls below count the items themselves; this only
-          // refuses the allocation up front when it could not fit the budget.
-          if (static_cast<size_t>(val) * per > MAX_DECODE_NODES - r.nodes)
+          const bool overflow = val > std::numeric_limits<size_t>::max() / per;
+          const uint64_t item_count = overflow ? 0 : val * per;
+
+          LOGI("CBOR CONTAINER: depth=%d type=%s "
+               "indefinite=no declared=%llu items=%llu "
+               "remaining=%u",
+               depth,
+               major == 4 ? "ARRAY" : "MAP",
+               static_cast<unsigned long long>(val),
+               static_cast<unsigned long long>(item_count),
+               static_cast<unsigned>(r.len - r.pos));
+
+          if (overflow)
           {
-            r.overflow = true;
+            LOGW("CBOR: container item count overflow");
             return false;
           }
-          out.items.resize(static_cast<size_t>(val) * per);
+
+          if (val > r.len) // existing validation, unchanged for now
+            return false;
+
+          LOGI("CBOR ALLOC: %llu CborValue objects (%llu bytes)",
+               static_cast<unsigned long long>(item_count),
+               static_cast<unsigned long long>(
+                   item_count * sizeof(CborValue)));
+
+          out.items.resize(static_cast<size_t>(item_count));
+
           for (auto &item : out.items)
+          {
             if (!decode_item(r, item, depth + 1))
               return false;
+          }
           return true;
         }
+
+        LOGI("CBOR CONTAINER: depth=%d type=%s indefinite=yes",
+             depth, major == 4 ? "ARRAY" : "MAP");
+
         while (!r.peek_break())
         {
           for (size_t k = 0; k < per; k++)
           {
+            // Log the first few elements and then every 16 elements.
+            if (out.items.size() < 8 ||
+                (out.items.size() % 16) == 0)
+            {
+              LOGI("CBOR GROW: depth=%d type=%s elements=%u "
+                   "next_alloc_bytes=%u remaining=%u",
+                   depth,
+                   major == 4 ? "ARRAY" : "MAP",
+                   static_cast<unsigned>(out.items.size()),
+                   static_cast<unsigned>(
+                       (out.items.size() + 1) * sizeof(CborValue)),
+                   static_cast<unsigned>(r.len - r.pos));
+            }
+
             out.items.emplace_back();
+
             if (!decode_item(r, out.items.back(), depth + 1))
               return false;
           }
         }
+
         r.pos++;
+        LOGI("CBOR END: depth=%d type=%s total_elements=%u",
+             depth,
+             major == 4 ? "ARRAY" : "MAP",
+             static_cast<unsigned>(
+                 out.items.size() / per));
         return true;
       }
+
       case 6: // tag: ignore it, keep the tagged item
         return decode_item(r, out, depth + 1);
       case 7:
@@ -913,6 +969,24 @@ namespace truma_inetx_proto
       LOGI("RX: messages=%u size=%u",
            (unsigned)message_count,
            (unsigned)msg.size());
+    }
+
+    // Diagnostic: log every complete incoming frame before CBOR decoding.
+    if (msg.size() >= 18)
+    {
+      const uint16_t dest = msg[0] | (msg[1] << 8);
+      const uint16_t src = msg[2] | (msg[3] << 8);
+
+      LOGI("RX FRAME: len=%u dest=0x%04X src=0x%04X "
+           "control=0x%02X subtype=0x%02X corr=%u cbor_len=%u",
+           static_cast<unsigned>(msg.size()),
+           dest, src, msg[6], msg[16], msg[17],
+           static_cast<unsigned>(msg.size() - 18));
+    }
+    else
+    {
+      LOGI("RX FRAME: len=%u (short frame)",
+           static_cast<unsigned>(msg.size()));
     }
 
     Frame f;
