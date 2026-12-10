@@ -904,6 +904,17 @@ namespace truma_inetx_proto
     }
     push_op_(Channel::CMD, {TRANSPORT_ACK, 0x01}, true, false, OP_NONE);
     pump_ops_(now);
+
+    static uint32_t message_count = 0;
+    message_count++;
+
+    if ((message_count % 50) == 0 || msg.size() > 2048)
+    {
+      LOGI("RX: messages=%u size=%u",
+           (unsigned)message_count,
+           (unsigned)msg.size());
+    }
+
     Frame f;
     if (parse_frame(msg.data(), msg.size(), f) && on_frame)
       on_frame(f);
@@ -911,14 +922,69 @@ namespace truma_inetx_proto
 
   // ---------------------------------------------------------------------------
   // Bus
-  bool Bus::update(uint16_t src, const std::string &topic, const std::string &param, const CborValue &v, uint32_t now)
+
+  static size_t cbor_count_nodes(const CborValue &v)
   {
+    size_t count = 1;
+
+    for (const auto &item : v.items)
+      count += cbor_count_nodes(item);
+
+    return count;
+  }
+
+  static size_t cbor_count_bytes(const CborValue &v)
+  {
+    size_t count = v.s.size();
+
+    for (const auto &item : v.items)
+      count += cbor_count_bytes(item);
+
+    return count;
+  }
+
+  bool Bus::update(uint16_t src, const std::string &topic,
+                   const std::string &param, const CborValue &v,
+                   uint32_t now)
+  {
+
+    static uint32_t update_count = 0;
+    update_count++;
+
     BusDevice &dev = devices[src];
     dev.last_seen = now;
-    BusParam &p = dev.params[topic + "." + param];
+
+    const std::string key = topic + "." + param;
+    BusParam &p = dev.params[key];
+
+    const size_t nodes = cbor_count_nodes(v);
+    const size_t bytes = cbor_count_bytes(v);
+
+    if (nodes > 50 || bytes > 512)
+    {
+      LOGW("CBOR LARGE: src=0x%04X %s.%s nodes=%u bytes=%u",
+           src, topic.c_str(), param.c_str(),
+           (unsigned)nodes, (unsigned)bytes);
+    }
+
     const bool changed = p.updated == 0 || p.value != v;
+
     p.value = v;
     p.updated = now == 0 ? 1 : now;
+
+    if ((update_count % 100) == 0)
+    {
+      size_t total_params = 0;
+
+      for (const auto &device : devices)
+        total_params += device.second.params.size();
+
+      LOGI("BUS: updates=%u devices=%u params=%u",
+           (unsigned)update_count,
+           (unsigned)devices.size(),
+           (unsigned)total_params);
+    }
+
     return changed;
   }
 

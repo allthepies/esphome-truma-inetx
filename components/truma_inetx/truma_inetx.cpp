@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <strings.h>
+#include <esp_heap_caps.h>
 
 namespace esphome
 {
@@ -20,6 +21,15 @@ namespace esphome
   {
 
     static const char *const TAG = "truma_inetx";
+    static void log_heap(const char *where)
+    {
+      ESP_LOGI(TAG,
+               "HEAP [%s] free=%u largest=%u min_free=%u",
+               where,
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+               (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+    }
 
     // Counts restarts done to reload a lost key (survives a software restart, not a power cut).
     static const uint32_t KEY_RELOAD_MAGIC = 0x7E1C0A42;
@@ -543,6 +553,13 @@ namespace esphome
     void TrumaInetX::loop()
     {
       const uint32_t now = millis();
+      static uint32_t last_heap_log = 0;
+
+      if (now - last_heap_log >= 30000)
+      {
+        last_heap_log = now;
+        log_heap("periodic");
+      }
       if (!this->pending_updates_.empty())
         this->flush_updates_(now, false);
 
@@ -901,11 +918,28 @@ namespace esphome
       case ESP_GATTC_NOTIFY_EVT:
         if (param->notify.handle == this->cmd_handle_)
         {
-          this->transport_.on_cmd_notify(param->notify.value, param->notify.value_len, now);
+          this->transport_.on_cmd_notify(
+              param->notify.value,
+              param->notify.value_len,
+              now);
         }
         else if (param->notify.handle == this->data_r_handle_)
         {
-          this->transport_.on_data_notify(param->notify.value, param->notify.value_len, now);
+
+          static uint32_t notify_count = 0;
+          notify_count++;
+
+          if ((notify_count % 100) == 0)
+          {
+            log_heap("BLE notification");
+            ESP_LOGI(TAG, "BLE notifications received: %u",
+                     (unsigned)notify_count);
+          }
+
+          this->transport_.on_data_notify(
+              param->notify.value,
+              param->notify.value_len,
+              now);
         }
         break;
       case ESP_GATTC_WRITE_CHAR_EVT:
