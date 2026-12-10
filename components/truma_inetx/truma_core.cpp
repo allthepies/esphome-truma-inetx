@@ -161,11 +161,34 @@ namespace truma_inetx_proto
 
   namespace
   {
+    // Hard cap on decoded CBOR nodes per frame. Every node is a CborValue on the
+    // heap (~64 bytes on ESP32), and a std::vector doubles its block when it grows,
+    // so an unbounded decode can ask for far more contiguous RAM than a classic
+    // ESP32 has left next to WiFi + BLE + the API/MQTT client. Exceeding the cap
+    // makes the frame fail to parse instead of aborting the chip with bad_alloc.
+    // Raise it only if the log shows "CBOR frame too large" for real panel frames.
+    static constexpr size_t MAX_DECODE_NODES = 512;
+
     struct Reader
     {
       const uint8_t *d;
       size_t len;
       size_t pos{0};
+      size_t nodes{0};      // CborValue nodes decoded or reserved so far in this frame
+      bool overflow{false}; // set when MAX_DECODE_NODES was hit (for diagnostics)
+
+      size_t remaining() const { return len - pos; }
+      // Reserve room for n more nodes; false (and overflow set) if over budget.
+      bool take_nodes(size_t n)
+      {
+        if (n > MAX_DECODE_NODES - nodes)
+        {
+          overflow = true;
+          return false;
+        }
+        nodes += n;
+        return true;
+      }
 
       bool byte(uint8_t &b)
       {
@@ -216,7 +239,6 @@ namespace truma_inetx_proto
         }
       }
       bool peek_break() const { return pos < len && d[pos] == 0xFF; }
-      size_t nodes{0};
     };
 
     double half_to_double(uint16_t h)
@@ -235,8 +257,8 @@ namespace truma_inetx_proto
 
     bool decode_item(Reader &r, CborValue &out, int depth)
     {
-      if (depth > 16 || ++r.nodes > 400)
-        return false; // tune after seeing real frames
+      if (depth > 16 || !r.take_nodes(1))
+        return false;
       uint8_t major, ai;
       uint64_t val;
       bool indef;
@@ -286,8 +308,17 @@ namespace truma_inetx_proto
         const size_t per = major == 4 ? 1 : 2;
         if (!indef)
         {
-          if (val > r.len) // cheap sanity bound: every item is >= 1 byte
+          // Every item needs at least 1 byte, so a container can't legitimately
+          // declare more items than there are bytes LEFT (not just in the frame).
+          if (val > r.remaining() / per)
             return false;
+          // The decode_item() calls below count the items themselves; this only
+          // refuses the allocation up front when it could not fit the budget.
+          if (static_cast<size_t>(val) * per > MAX_DECODE_NODES - r.nodes)
+          {
+            r.overflow = true;
+            return false;
+          }
           out.items.resize(static_cast<size_t>(val) * per);
           for (auto &item : out.items)
             if (!decode_item(r, item, depth + 1))
@@ -352,7 +383,13 @@ namespace truma_inetx_proto
   {
     Reader r{data, len};
     if (!decode_item(r, out, 0))
+    {
+      if (r.overflow)
+        LOGW("CBOR frame too large to decode (%u bytes, node limit %u); frame dropped", static_cast<unsigned>(len),
+             static_cast<unsigned>(MAX_DECODE_NODES));
+      out = CborValue(); // free whatever a half-decoded tree allocated
       return false;
+    }
     if (consumed != nullptr)
       *consumed = r.pos;
     return true;
