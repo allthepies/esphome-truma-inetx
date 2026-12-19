@@ -524,6 +524,27 @@ bool TrumaInetX::accept_advertisement(const espbt::ESPBTDevice &device) {
     return false;
 
   {
+    // Truma manufacturer data (company ID 0x0C73 = 3187). The last byte is the panel's
+    // status flag: 00 pairing off, 01 pairing on, F0 pairing failed, F1 another connection active.
+    int mfr_flag = -1;
+    std::string mfr_hex = "none";
+    for (auto &m : device.get_manufacturer_datas())
+    {
+      const auto &u = m.uuid.get_uuid();
+      if (u.len == ESP_UUID_LEN_16 && u.uuid.uuid16 == 0x0C73 && !m.data.empty())
+      {
+        mfr_flag = m.data.back();
+        mfr_hex = format_hex_pretty(m.data);
+        break;
+      }
+    }
+    if (mfr_flag != this->last_mfr_flag_)
+    {
+      // Logged on every change, not rate limited, so transitions are never missed.
+      ESP_LOGI(TAG, "Panel %s manufacturer flag changed: %d -> %d (data %s)", addr_str(addr).c_str(),
+               this->last_mfr_flag_, mfr_flag, mfr_hex.c_str());
+      this->last_mfr_flag_ = mfr_flag;
+    }
     // One line per Truma address every 10 s: what the ESP actually hears.
     auto &last = this->adv_log_[device.address_uint64()];
     if (last == 0 || now - last > 10000) {
