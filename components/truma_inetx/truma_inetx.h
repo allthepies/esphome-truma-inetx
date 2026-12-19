@@ -276,6 +276,7 @@ class TrumaInetX : public Component, public truma_inetx_proto::TransportIO {
   // last failed. After a bond/disconnect the panel can keep advertising an
   // address it no longer accepts connections on ("phantom", 0x3E forever)
   // while it also advertises a live one -- so rotate away from failures.
+  int last_mfr_flag_{-2};  // -2 = nothing logged yet, -1 = no Truma manufacturer data
   std::map<uint64_t, uint32_t> ours_seen_;
   std::map<uint64_t, uint32_t> fail_at_;
   uint64_t last_failed_addr_{0};
