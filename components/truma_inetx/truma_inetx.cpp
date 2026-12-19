@@ -555,8 +555,9 @@ bool TrumaInetX::accept_advertisement(const espbt::ESPBTDevice &device) {
     auto &last = this->adv_log_[device.address_uint64()];
     if (last == 0 || now - last > 10000) {
       last = now;
-      ESP_LOGD(TAG, "Truma advertisement from %s, RSSI %d, name '%s', service UUID %s%s", addr_str(addr).c_str(),
-               device.get_rssi(), name.c_str(), has_uuid ? "yes" : "no", is_identity ? ", identity address" : "");
+    ESP_LOGD(TAG, "Truma advertisement from %s, RSSI %d, name '%s', service UUID %s%s, mfr flag %d (%s)",
+             addr_str(addr).c_str(), device.get_rssi(), name.c_str(), has_uuid ? "yes" : "no",
+             is_identity ? ", identity address" : "", mfr_flag, mfr_hex.c_str());
     }
     if (this->adv_log_.size() > 32)
       this->adv_log_.clear();
