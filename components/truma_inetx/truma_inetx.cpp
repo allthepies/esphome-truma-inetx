@@ -534,7 +534,13 @@ bool TrumaInetX::accept_advertisement(const espbt::ESPBTDevice &device) {
       if (u.len == ESP_UUID_LEN_16 && u.uuid.uuid16 == 0x0C73 && !m.data.empty())
       {
         mfr_flag = m.data.back();
-        mfr_hex = format_hex_pretty(m.data);
+        mfr_hex.clear();
+        for (size_t i = 0; i < m.data.size(); i++)
+        {
+          char hb[4];
+          snprintf(hb, sizeof(hb), i ? ".%02X" : "%02X", m.data[i]);
+          mfr_hex += hb;
+        }
         break;
       }
     }
