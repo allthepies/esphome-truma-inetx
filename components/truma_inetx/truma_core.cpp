@@ -481,6 +481,54 @@ std::vector<uint8_t> build_last_message_frame(uint16_t src) {
   return build_frame(DEV_PANEL, src, CTRL_MBP, MBP_WRITE, 0, w.bytes());
 }
 
+// Parameter catalogue answer, as the phone app sends it:
+// {"avail":1,"topics":[{"tn":T,"parameters":[{"tn":T,"pn":P,"type":4,"v":V,"avail":1}, ...]}]}
+static std::vector<uint8_t> build_catalogue_frame(uint16_t dest, uint16_t src, const std::string &topic,
+                                                  const std::vector<std::pair<std::string, std::string>> &text_params) {
+  CborWriter w;
+  w.map(2);
+  w.text("avail");
+  w.uint(1);
+  w.text("topics");
+  w.array(1);
+  w.map(2);
+  w.text("tn");
+  w.text(topic);
+  w.text("parameters");
+  w.array(text_params.size());
+  for (auto &p : text_params) {
+    w.map(5);
+    w.text("tn");
+    w.text(topic);
+    w.text("pn");
+    w.text(p.first);
+    w.text("type");
+    w.uint(4);  // text
+    w.text("v");
+    w.text(p.second);
+    w.text("avail");
+    w.uint(1);
+  }
+  return build_frame(dest, src, CTRL_MBP, MBP_PARAM_DISC_RESP, 0, w.bytes());
+}
+
+// Broadcast of one identity value: {"tn":"MobileIdentity","pn":P,"type":4,"v":V,"avail":1}
+static std::vector<uint8_t> build_identity_info_frame(uint16_t src, const std::string &param, const std::string &value) {
+  CborWriter w;
+  w.map(5);
+  w.text("tn");
+  w.text("MobileIdentity");
+  w.text("pn");
+  w.text(param);
+  w.text("type");
+  w.uint(4);
+  w.text("v");
+  w.text(value);
+  w.text("avail");
+  w.uint(1);
+  return build_frame(DEV_BROADCAST, src, CTRL_MBP, MBP_INFO, 0, w.bytes());
+}
+
 std::vector<uint8_t> build_param_disc_frame(uint16_t src, uint16_t dest) {
   return build_frame(dest, src, CTRL_MBP, MBP_PARAM_DISC, 0, {});
 }
@@ -1236,10 +1284,34 @@ void Session::handle_sent_(const TxResult &r) {
   }
 }
 
+void Session::answer_param_discovery_(uint16_t to) {
+  LOGD("session: the panel asked for our parameters, answering with our identity");
+  // Same order and content the phone app uses: Uuid and Muid, then the user name, LastMessage,
+  // then the two identity values broadcast.
+  t_->queue_frame(build_catalogue_frame(to, assigned_, "MobileIdentity", {{"Uuid", identity.uuid}, {"Muid", identity.muid}}),
+                  false, identity_gap, to);
+  t_->queue_frame(build_catalogue_frame(to, assigned_, "MobileIdentity", {{"UserName", identity.user_name}}), false,
+                  identity_gap, to);
+  CborWriter w;
+  w.map(1);
+  w.text("LastMessage");
+  w.uint(1);
+  t_->queue_frame(build_frame(to, assigned_, CTRL_MBP, MBP_PARAM_DISC_RESP, 0, w.bytes()), false, identity_gap, to);
+  t_->queue_frame(build_identity_info_frame(assigned_, "Muid", identity.muid), false, identity_gap, DEV_BROADCAST);
+  t_->queue_frame(build_identity_info_frame(assigned_, "Uuid", identity.uuid), false, identity_gap, DEV_BROADCAST);
+}
+
 void Session::handle_frame_(const Frame &f) {
   last_frame_ = now_;
   if (f.src != DEV_BROADCAST && f.src != DEV_MSG_BROKER && f.src != assigned_)
     bus.note_seen(f.src, now_);
+  // A parameter-discovery request addressed to us carries no payload, so it has to be handled
+  // before the "needs CBOR" check below.
+  if (answer_param_discovery && f.control == CTRL_MBP && f.has_sub && f.sub_type == MBP_PARAM_DISC && registered_ &&
+      f.dest == assigned_ && !f.has_cbor) {
+    answer_param_discovery_(f.src);
+    return;
+  }
   if (!f.has_cbor || !f.has_sub)
     return;
   const CborValue &c = f.cbor;
