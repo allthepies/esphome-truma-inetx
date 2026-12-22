@@ -18,6 +18,7 @@ MULTI_CONF = False
 CONF_TRUMA_INETX_ID = "truma_inetx_id"
 CONF_BLE_CLIENT_ID = "ble_client_id"
 CONF_USER_NAME = "user_name"
+CONF_DEVICE_NAME = "device_name"
 CONF_PAIRING_TIMEOUT = "pairing_timeout"
 CONF_LOG_PARAMETERS = "log_parameters"
 CONF_PRIVACY = "privacy"
@@ -47,6 +48,8 @@ _SCHEMA = (
             cv.Optional(CONF_USER_NAME, default="ESPHome"): cv.All(
                 cv.string_strict, cv.Length(min=1, max=32)
             ),
+            # Optional name the panel lists this device under (instead of the address).
+            cv.Optional(CONF_DEVICE_NAME): cv.Any(None, cv.string),
             cv.Optional(
                 CONF_PAIRING_TIMEOUT, default="120s"
             ): cv.positive_time_period_milliseconds,
@@ -163,6 +166,8 @@ async def to_code(config):
     cg.add(var.set_client(client))
 
     cg.add(var.set_user_name(config[CONF_USER_NAME]))
+    if config.get(CONF_DEVICE_NAME):
+        cg.add(var.set_device_name(config[CONF_DEVICE_NAME]))
     cg.add(var.set_pairing_timeout(config[CONF_PAIRING_TIMEOUT]))
     cg.add(var.set_log_parameters(config[CONF_LOG_PARAMETERS]))
     cg.add(var.set_privacy(config[CONF_PRIVACY]))
