@@ -328,6 +328,9 @@ class Session {
 
   Bus bus;
   Identity identity;
+  // Answer the panel's parameter-discovery request with our identity. This is what makes the panel list
+  // the device by name instead of by address. Off by default: nothing changes unless a name is configured.
+  bool answer_param_discovery{false};
   // Seconds since epoch, or 0 if unknown.
   std::function<uint32_t()> unix_time;
   // A value an entity may read has changed.
@@ -378,6 +381,9 @@ class Session {
   void enter_(State s, uint32_t now);
   bool discovery_round_();
   void measure_(uint32_t now);
+  // The panel's broker asks every new node for its parameters (sub type 0x04, addressed to the
+  // node's own bus address). The phone app answers with its identity; so do we.
+  void answer_param_discovery_(uint16_t to);
 
   Transport *t_;
   State state_{S_IDLE};
