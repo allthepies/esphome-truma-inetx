@@ -1307,8 +1307,8 @@ void Session::handle_frame_(const Frame &f) {
     bus.note_seen(f.src, now_);
   // A parameter-discovery request addressed to us carries no payload, so it has to be handled
   // before the "needs CBOR" check below.
-  if (answer_param_discovery && f.control == CTRL_MBP && f.has_sub && f.sub_type == MBP_PARAM_DISC && registered_ &&
-      f.dest == assigned_ && !f.has_cbor) {
+  if (f.control == CTRL_MBP && f.has_sub && f.sub_type == MBP_PARAM_DISC && registered_ && f.dest == assigned_ &&
+      !f.has_cbor) {
     answer_param_discovery_(f.src);
     return;
   }
