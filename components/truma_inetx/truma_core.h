@@ -328,9 +328,6 @@ class Session {
 
   Bus bus;
   Identity identity;
-  // Answer the panel's parameter-discovery request with our identity. This is what makes the panel list
-  // the device by name instead of by address. Off by default: nothing changes unless a name is configured.
-  bool answer_param_discovery{false};
   // Seconds since epoch, or 0 if unknown.
   std::function<uint32_t()> unix_time;
   // A value an entity may read has changed.
