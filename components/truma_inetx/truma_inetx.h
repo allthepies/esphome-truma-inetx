@@ -103,14 +103,6 @@ class TrumaInetX : public Component, public truma_inetx_proto::TransportIO {
 
   void set_client(TrumaBleClient *client) { this->client_ = client; }
   void set_user_name(const std::string &name) { this->session_.identity.user_name = name; }
-  // device_name: when given (not empty) it is registered with the panel as the device's name and we answer
-  // the panel's parameter-discovery request. Missing or empty: nothing changes.
-  void set_device_name(const std::string &name) {
-    if (name.empty())
-      return;
-    this->session_.identity.user_name = name;
-    this->session_.answer_param_discovery = true;
-  }
   void set_pairing_timeout(uint32_t ms) { this->pairing_timeout_ = ms; }
   void set_log_parameters(bool b) { this->session_.log_params = b; }
   void set_privacy(bool b) { this->privacy_ = b; }
