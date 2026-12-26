@@ -378,6 +378,9 @@ class Session {
   void enter_(State s, uint32_t now);
   bool discovery_round_();
   void measure_(uint32_t now);
+  // The panel's broker asks every new node for its parameters (sub type 0x04, addressed to the
+  // node's own bus address). The phone app answers with its identity; so do we.
+  void answer_param_discovery_(uint16_t to);
 
   Transport *t_;
   State state_{S_IDLE};
