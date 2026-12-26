@@ -580,6 +580,66 @@ static void test_follow_up() {
   CHECK(!failed && s.running() && s.pending_writes() == 0);
 }
 
+static void test_param_discovery_answer() {
+  printf("session: answers the panel's parameter-discovery request with our identity\n");
+  Sim sim;
+  Transport t(&sim);
+  sim.t = &t;
+  t.set_mtu(247);
+  sim.mtu = 247;
+  sim.present.insert(sim.assign);  // the real panel acknowledges frames addressed to the node itself
+  Session s(&t);
+  s.identity.user_name = "KeefTruma";
+  s.identity.muid = "11111111-2222-3333-4444-555555555555";
+  s.identity.uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  bool failed = false;
+  s.on_failed = [&](const char *) { failed = true; };
+  t.on_fatal = [&](const char *) { failed = true; };
+  s.start(sim.now);
+  sim.run(s, 110000);
+  CHECK(s.running());
+
+  size_t before = sim.received.size();
+  // What the panel's broker sent the phone right after registration: sub type 0x04, no payload,
+  // addressed to (and from) the node's own bus address.
+  sim.send_frame(build_frame(sim.assign, sim.assign, CTRL_MBP, MBP_PARAM_DISC, 0, {}));
+  sim.run(s, 3000);
+  CHECK(!failed);
+
+  bool saw_ids = false, saw_name = false, saw_last = false, saw_muid_info = false;
+  for (size_t i = before; i < sim.received.size(); i++) {
+    const Frame &f = sim.received[i];
+    if (f.sub_type == MBP_PARAM_DISC_RESP && f.has_cbor) {
+      if (f.cbor.get("LastMessage"))
+        saw_last = true;
+      const CborValue *topics = f.cbor.get("topics");
+      if (topics && topics->type == CborValue::ARRAY && !topics->items.empty()) {
+        const CborValue *params = topics->items[0].get("parameters");
+        if (params && params->type == CborValue::ARRAY) {
+          for (auto &p : params->items) {
+            const CborValue *pn = p.get("pn");
+            const CborValue *v = p.get("v");
+            if (!pn || !v)
+              continue;
+            if (pn->s == "UserName" && v->s == "KeefTruma")
+              saw_name = true;
+            if (pn->s == "Muid" && v->s == s.identity.muid)
+              saw_ids = true;
+          }
+        }
+      }
+    }
+    if (f.sub_type == MBP_INFO && f.dest == DEV_BROADCAST && f.has_cbor && f.cbor.get("pn") &&
+        f.cbor.get("pn")->s == "Muid")
+      saw_muid_info = true;
+  }
+  CHECK(saw_ids);
+  CHECK(saw_name);
+  CHECK(saw_last);
+  CHECK(saw_muid_info);
+  CHECK(s.running());
+}
+
 int main(int argc, char **) {
   g_verbose = argc > 1;
   set_log_fn(log_fn);
@@ -590,6 +650,7 @@ int main(int argc, char **) {
   test_session_silent();
   test_refused_write();
   test_stray_cmd();
+  test_param_discovery_answer();
   test_write_not_applied();
   test_follow_up();
   if (g_fail) {
